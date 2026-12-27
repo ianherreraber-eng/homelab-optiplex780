@@ -1,0 +1,38 @@
+name: CI - Validate Home Lab IaC
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  validate:
+    name: Lint Bash, Python & Docker Compose
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Bash scripts with ShellCheck
+        run: |
+          shellcheck scripts/setup/*.sh
+
+      - name: Check Bash syntax
+        run: |
+          for script in scripts/setup/*.sh; do
+            bash -n "$script"
+          done
+
+      - name: Validate Python syntax
+        run: |
+          python3 -m py_compile scripts/monitoring/healthcheck.py
+
+      - name: Validate Docker Compose (when populated)
+        run: |
+          if [ -s docker/docker-compose.yml ]; then
+            docker compose -f docker/docker-compose.yml config -q
+          else
+            echo "docker/docker-compose.yml está vacío aún; omitiendo validación."
+          fi
