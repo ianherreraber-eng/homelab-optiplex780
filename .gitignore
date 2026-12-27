@@ -12,3 +12,7 @@ id_ed25519*
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Python
+__pycache__/
+*.py[cod]
