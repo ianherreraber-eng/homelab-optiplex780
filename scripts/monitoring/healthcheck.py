@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Script ligero de monitoreo (RAM, disco, carga y servicios) para OptiPlex 780."""
+"""Script ligero de monitoreo (RAM, disco, carga y servicios) con alertas a Discord."""
 
 from datetime import datetime, timezone
+import json
 import os
 import shutil
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 
 # Umbrales de alerta (%)
 RAM_THRESHOLD = 85.0
@@ -57,7 +60,46 @@ def check_service(service: str) -> str:
         return "no-systemd"
 
 
+def send_discord_alert(title: str, description: str, color: int = 0xE74C3C) -> bool:
+    """Envía un embed a Discord usando la variable de entorno DISCORD_WEBHOOK_URL."""
+    webhook_url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+    if not webhook_url:
+        print("[INFO] DISCORD_WEBHOOK_URL no configurada; omitiendo envío a Discord.")
+        return False
+
+    payload = {
+        "username": "OptiPlex 780 Monitor",
+        "embeds": [
+            {
+                "title": title,
+                "description": description,
+                "color": color,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+        ],
+    }
+
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        webhook_url,
+        data=data,
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "OptiPlex780-Healthcheck/1.0",
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=10) as response:
+            return 200 <= response.status < 300
+    except urllib.error.URLError as err:
+        print(f"[ERROR] No se pudo enviar alerta a Discord: {err}")
+        return False
+
+
 def main() -> int:
+    test_mode = "--test" in sys.argv
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     alerts = []
 
@@ -71,21 +113,38 @@ def main() -> int:
     print(f"Carga: {load_1m:.2f} (1m)")
 
     if ram_pct >= RAM_THRESHOLD:
-        alerts.append(f"ALERTA: RAM al {ram_pct:.1f}% (umbral {RAM_THRESHOLD}%)")
+        alerts.append(f"RAM al **{ram_pct:.1f}%** (umbral {RAM_THRESHOLD}%)")
     if disk_pct >= DISK_THRESHOLD:
-        alerts.append(f"ALERTA: Disco al {disk_pct:.1f}% (umbral {DISK_THRESHOLD}%)")
+        alerts.append(f"Disco al **{disk_pct:.1f}%** (umbral {DISK_THRESHOLD}%)")
 
     print("Servicios:")
     for svc in SERVICES:
         status = check_service(svc)
         print(f"  - {svc}: {status}")
         if status not in ("active", "no-systemd"):
-            alerts.append(f"ALERTA: servicio '{svc}' en estado '{status}'")
+            alerts.append(f"Servicio `{svc}` en estado **{status}**")
+
+    if test_mode:
+        summary = (
+            f"**RAM:** {ram_used_mb} MB / {ram_total_mb} MB ({ram_pct:.1f}%)\n"
+            f"**Disco:** {disk_used_gb:.1f} GB / {disk_total_gb:.1f} GB ({disk_pct:.1f}%)\n"
+            f"**Carga:** {load_1m:.2f}"
+        )
+        sent = send_discord_alert(
+            "Prueba de monitoreo — OptiPlex 780",
+            summary,
+            color=0x2ECC71,
+        )
+        print("[OK] Alerta de prueba enviada a Discord." if sent else "[WARN] No se envió la prueba.")
+        return 0
 
     if alerts:
         print("\n--- RESUMEN DE ALERTAS ---")
         for alert in alerts:
-            print(alert)
+            print(f"- {alert}")
+
+        body = "\n".join(f"- {a}" for a in alerts)
+        send_discord_alert("Alerta en Home Lab (OptiPlex 780)", body, color=0xE74C3C)
         return 1
 
     print("\n[OK] Todos los indicadores dentro de rango.")
